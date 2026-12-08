@@ -3,16 +3,16 @@
 <updates>
     <update>
         <name>Webmarka Редколлегия</name>
-        <description>Webmarka Редколлегия 0.5.2</description>
+        <description>Webmarka Редколлегия 0.6.0</description>
         <element>pkg_wmarka_redkollegiya</element>
         <type>package</type>
         <client>site</client>
-        <version>0.5.2</version>
-        <infourl title="Webmarka Редколлегия 0.5.2">https://github.com/bsakhanov/wmarka_redkollegiya/releases/tag/v0.5.2</infourl>
+        <version>0.6.0</version>
+        <infourl title="Webmarka Редколлегия 0.6.0">https://github.com/bsakhanov/wmarka_redkollegiya/releases/tag/v0.6.0</infourl>
         <downloads>
-            <downloadurl type="full" format="zip">https://github.com/bsakhanov/wmarka_redkollegiya/releases/download/v0.5.2/pkg_wmarka_redkollegiya_v0.5.2.zip</downloadurl>
+            <downloadurl type="full" format="zip">https://github.com/bsakhanov/wmarka_redkollegiya/releases/download/v0.6.0/pkg_wmarka_redkollegiya_v0.6.0.zip</downloadurl>
         </downloads>
-        <sha256>a7724e9fef4ec05f7b76a7df74cd327f04da2ed7fd3f379470547d5a357e1064</sha256>
+        <sha256>32465f11e296249d0d04a827054bd6500ffbc09627a28db02c77934d52aa3796</sha256>
         <changelogurl>https://raw.githubusercontent.com/bsakhanov/wmarka_redkollegiya/main/changelog.xml</changelogurl>
         <maintainer>Beibit Sakhanov</maintainer>
         <maintainerurl>https://webmarka.kz</maintainerurl>
