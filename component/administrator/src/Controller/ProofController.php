@@ -34,15 +34,23 @@ class ProofController extends BaseController
         $html  = (bool) $this->input->post->getInt('html', 1);
         $item  = $this->input->post->getInt('item', 0);
         $orig  = Typographer::original($item, Engine::language($lang, $text));
-        $proof = Typographer::proofreader($this->input->post->getInt('catid', 0), null, $orig);
+        $catid = $this->input->post->getInt('catid', 0);
+        $proof = Typographer::proofreader($catid, null, $orig);
         $title = (string) $this->input->post->getString('title', '');
-        $found = Typographer::describe(array_merge($proof->title($title, $lang), $proof->check($text, $lang, $html)));
         $code  = Engine::language($lang, $text);
+        $own   = array_merge($proof->title($title, $lang), $proof->check($text, $lang, $html));
+        // внешние слои — только когда язык определён; идут перед своими
+        $ext   = $code === '' ? ['findings' => [], 'dropped' => 0, 'notes' => []] : Typographer::externalLayers($proof, [
+            'text' => $text, 'html' => $html, 'lang' => $code, 'item' => $item, 'catid' => $catid, 'title' => $title,
+        ]);
+        $found = Typographer::describe(array_merge($ext['findings'], $own));
 
         $this->json([
             'ok'       => true,
             'lang'     => $code ?: 'other',
             'findings' => $found,
+            'dropped'  => $ext['dropped'],
+            'notes'    => $ext['notes'],
             'message'  => match (true) {
                 $code === ''  => Text::_('COM_WMARKA_REDKOLLEGIYA_PROOF_OTHER_LANG'),
                 !$found       => Text::_('COM_WMARKA_REDKOLLEGIYA_PROOF_NONE'),

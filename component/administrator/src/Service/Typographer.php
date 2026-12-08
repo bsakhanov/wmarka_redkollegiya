@@ -188,6 +188,11 @@ final class Typographer
     public static function describe(array $found): array
     {
         foreach ($found as &$f) {
+            // внешний слой приходит с готовыми пояснением и названием
+            if (isset($f['layerLabel'])) {
+                continue;
+            }
+
             $key = 'COM_WMARKA_REDKOLLEGIYA_PROOF_' . str_replace('-', '_', $f['rule']) . (!empty($f['variant']) ? '_' . $f['variant'] : '');
             $f['message'] = match (true) {
                 !empty($f['args'])  => Text::sprintf($key, ...array_map('strval', $f['args'])),
@@ -198,6 +203,43 @@ final class Typographer
         }
 
         return $found;
+    }
+
+    /**
+     * Внешние слои вычитки от расширений сайта: плагины группы «redkollegiya» получают событие onWmarkaRedkollegiyaProof
+     * и дописывают свой слой в аргумент layers (формат — в README). Принятые находки, число отброшенных и сообщения
+     * о слоях, которые не ответили, — для ответа proof.check. $args — аргументы события (text, html, lang, item, catid, title);
+     * blocks берутся у вычитки.
+     *
+     * @return array{findings: array, dropped: int, notes: string[]}
+     */
+    public static function externalLayers(Proofreader $proof, array $args): array
+    {
+        $event = new Event('onWmarkaRedkollegiyaProof', $args + ['blocks' => $proof->blocks(), 'layers' => []]);
+        $notes = [];
+
+        try {
+            PluginHelper::importPlugin('redkollegiya');
+            Factory::getApplication()->getDispatcher()->dispatch('onWmarkaRedkollegiyaProof', $event);
+        } catch (\Throwable) {
+            // слои, дописанные до сбоя, остаются; причина сбоя наружу не уходит
+            $notes[] = Text::_('COM_WMARKA_REDKOLLEGIYA_PROOF_LAYER_FAILED_UNKNOWN');
+        }
+
+        try {
+            $result = Proofreader::external((array) $event->getArgument('layers', []), $proof->blocks());
+        } catch (\Throwable) {
+            // слой с неожиданным форматом не должен ронять вычитку: свои находки отдаются как обычно
+            $notes[] = Text::_('COM_WMARKA_REDKOLLEGIYA_PROOF_LAYER_FAILED_UNKNOWN');
+            $result  = ['findings' => [], 'dropped' => 0, 'errors' => []];
+        }
+
+        // строки подписчика попадают в сообщение редактора как есть: без тегов
+        foreach ($result['errors'] as [$label, $error]) {
+            $notes[] = Text::sprintf('COM_WMARKA_REDKOLLEGIYA_PROOF_LAYER_FAILED', ...str_replace(['<', '>'], '', [$label, $error]));
+        }
+
+        return ['findings' => $result['findings'], 'dropped' => $result['dropped'], 'notes' => $notes];
     }
 
     /** Слова от расширений сайта (плагины группы redkollegiya). */

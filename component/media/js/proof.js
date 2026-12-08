@@ -47,15 +47,25 @@ const el = (tag, cls, text) => {
   return node;
 };
 
+/* «Проверяем текст…» на время запроса вычитки; возвращает функцию, которая убирает плашку. */
+const progress = () => {
+  const bar = el('div', 'rk-proof__progress', T.checking);
+  bar.setAttribute('role', 'status');
+  document.body.append(bar);
+  return () => bar.remove();
+};
+
 /* Видимый неразрывный пробел в правке: иначе «на 0,25 п. п.» и «на 0,25 п. п.» не отличить. */
 const shown = (s) => String(s).replace(/\u00a0/g, '·');
 
 /** Панель находок; resolve(решения) или null, если закрыта без внесения. */
-const panel = (findings) => new Promise((resolve) => {
+const panel = (findings, notes) => new Promise((resolve) => {
   const state = new Map(); // id → 'accept' | 'decline'
   const root = el('div', 'rk-proof');
   const head = el('p', 'rk-proof__lead', T.lead);
   root.append(head);
+  // сообщения о слоях, которые не ответили: в окне, а не только под ним
+  notes.forEach((note) => root.append(el('p', 'rk-proof__note', note)));
 
   const order = ['title', 'house', 'valikhanov', 'slop', 'altynsarin', 'shakarim', 'baitursynov', 'chukovsky', 'rozental', 'yo'];
   const groups = new Map();
@@ -72,17 +82,20 @@ const panel = (findings) => new Promise((resolve) => {
     row.querySelectorAll('button[data-act]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.act === value ? 'true' : 'false'));
   };
 
+  // слои других расширений в списке нет (indexOf = -1): они идут первыми, в порядке прихода
   [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b)).forEach((layer) => {
     const list = groups.get(layer);
     const sec = el('section', 'rk-proof__group');
     const head = el('div', 'rk-proof__head');
     head.append(el('h3', 'rk-proof__layer', `${list[0].layerLabel} — ${list.length}`));
-    // «млн» → «миллионов» по всему тексту — не по одной: правки слоя принимаются разом, отклонить отдельные можно и после
-    const withEdit = list.filter((f) => f.edit !== null && f.edit !== undefined);
-    if (withEdit.length >= 2) {
-      const all = el('button', 'btn btn-sm btn-outline-success', `${T.acceptGroup} (${withEdit.length})`);
+    // «млн» → «миллионов» по всему тексту — не по одной: правки слоя принимаются разом, отклонить отдельные можно и после.
+    // В слое другого расширения разом принимаются только находки «fix»: «warn» требуют сверки с фактами по одной
+    const own = order.includes(layer);
+    const bulk = list.filter((f) => f.edit !== null && f.edit !== undefined && (own || f.weight === 'fix'));
+    if (bulk.length >= 2) {
+      const all = el('button', 'btn btn-sm btn-outline-success', `${T.acceptGroup} (${bulk.length})`);
       all.type = 'button';
-      all.addEventListener('click', () => withEdit.forEach((f) => mark(f, 'accept')));
+      all.addEventListener('click', () => bulk.forEach((f) => mark(f, 'accept')));
       head.append(all);
     }
     sec.append(head);
@@ -166,12 +179,20 @@ export const proofread = async (editor) => {
   try {
     const before = editor.getValue();
     const lang = field('jform_language') || '*';
-    const res = await post(cfg.check, { text: before, lang, html: '1', catid: field('jform_catid') || '0', item: field('jform_id') || '0', title: field('jform_title') });
+    const done = progress();
+    let res;
+    try {
+      res = await post(cfg.check, { text: before, lang, html: '1', catid: field('jform_catid') || '0', item: field('jform_id') || '0', title: field('jform_title') });
+    } finally {
+      done();
+    }
+    const notes = res.notes || [];
     if (!res.findings.length) {
+      notes.forEach((note) => notify(note, 'warning'));
       notify(res.message, 'notice');
       return;
     }
-    const decision = await panel(res.findings);
+    const decision = await panel(res.findings, notes);
     if (!decision || (!decision.accepted.length && !decision.declined.length)) return;
     const now = editor.getValue();
     const out = await post(cfg.apply, {

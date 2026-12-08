@@ -12,10 +12,23 @@ It never touches meaning, grammar, code, links, e-mail addresses, plugin calls l
 
 ## Where it works
 
+- **“Check text” button**: typograph and proofreading in one click. The typograph fixes the text first, then the proofreading window opens. It comes first on the toolbar; if the typograph fails, its error is shown and proofreading still runs on the current text. The separate “Typograph” and “Proofreading” buttons stay; both groups are switched in the button plugin settings.
 - **Typograph button** in the editor: CMS Content menu and toolbar in TinyMCE, below CodeMirror or a plain field. One Ctrl+Z in TinyMCE undoes the whole pass.
 - **On article save**: text, title, meta description, image captions and alt text. Runs last, after text cleaning (Webmarka Clean).
 - **Components → Webmarka Redkollegiya**: check a text with marked changes, recent runs, 30-day totals.
 - **From other extensions**: `Typographer::run($html, 'ru-RU', true, 'mcp', $articleId)`.
+
+## External proofreading layers
+
+Site extensions can add their own layer of findings to the proofreading window. A plugin of the `redkollegiya` group receives the `onWmarkaRedkollegiyaProof` event and appends a layer to the `layers` argument. The event fires after Redkollegiya's own checks, and only when the text language is known (`ru`, `kk`).
+
+**Redkollegiya itself sends no text outside the site.** The text goes only where an extension subscribed to the event sends it.
+
+The subscriber receives (read-only, except `layers`): `text` and `html` (the text as it came from the editor), `lang` (`ru` or `kk`), `blocks` (`string[]`: the paragraphs as proofreading saw them, block number = index), `item`, `catid`, `title`, and `layers`.
+
+A layer is `['id' => 'a-z0-9_-, up to 24', 'label' => 'shown in the window', 'findings' => [...], 'error' => '']`. A finding is `quote` (verbatim from the text), `edit` (string, empty string to remove, or `null` for information only), `block` (number or `null`), `rule` (`[A-Z0-9-]{1,32}`, goes to the journal), `message` (up to 300 characters) and `weight` (`fix`, `warn` or `info`).
+
+Redkollegiya keeps at most 200 findings per layer and drops a finding unless its `quote` occurs exactly once in the whole text (and in `block`, when given), or when `edit` equals `quote`; the number dropped is returned as `dropped`. It builds the finding `id`, offset and context itself. External layers come before Redkollegiya's own in the window, in subscription order. An exception or a non-empty `error` hides that layer and adds a note; the rest of proofreading is unaffected. Accepted findings are applied by block, offset and quote, in one step.
 
 ## Where the rules come from
 

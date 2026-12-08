@@ -49,6 +49,16 @@ final class Proofreader
     private const KK_LAYER = ['H' => 'altynsarin', 'P01' => 'altynsarin', 'P03' => 'altynsarin', 'P04' => 'altynsarin',
         'T' => 'shakarim', 'P02' => 'baitursynov', 'P05' => 'baitursynov', 'C' => 'baitursynov', 'S' => 'baitursynov'];
 
+    /** Свои слои: внешний слой не может взять их id. */
+    private const LAYERS = ['title', 'house', 'valikhanov', 'slop', 'altynsarin', 'shakarim', 'baitursynov', 'chukovsky', 'rozental', 'yo'];
+
+    /** Не больше находок от одного внешнего слоя: остальные отбрасываются. */
+    private const EXTERNAL_LIMIT = 200;
+
+    /** Длина названия слоя (длиннее — обрезается) и цитаты и правки внешней находки (длиннее — находка отбрасывается). */
+    private const EXTERNAL_LABEL = 80;
+    private const EXTERNAL_TEXT  = 1000;
+
     private ?array $gl = null;
 
     /** @var string[] тексты абзацев последней проверки — для сверки с оригиналом */
@@ -77,6 +87,12 @@ final class Proofreader
         }
 
         return $this->gl;
+    }
+
+    /** Тексты абзацев последней проверки, номер абзаца — индекс. */
+    public function blocks(): array
+    {
+        return $this->blocks;
     }
 
     /** Находки по тексту (разметка или строка). */
@@ -321,6 +337,126 @@ final class Proofreader
         $out = $html ? (new Html())->process($input, $fn) : self::plain($input, $fn);
 
         return ['text' => $out, 'applied' => $applied, 'skipped' => array_merge($skipped, self::missing($byBlock, $block))];
+    }
+
+    /**
+     * Внешние слои вычитки (событие onWmarkaRedkollegiyaProof): слой принимается, если его id — `[a-z0-9_-]{1,24}`, не свой
+     * и не повторяет другой внешний слой. Находка принимается, если цитата дословно встречается во всём тексте ровно один раз
+     * (в блоке, который назвал подписчик, если он назвал) и правка отличается от цитаты. Остальное — в `dropped`.
+     * Слой с непустым `error` не показывается: его причина — в `errors`.
+     *
+     * @param  array  $layers  ['id', 'label', 'findings' => [['quote', 'edit', 'block', 'rule', 'message', 'weight']], 'error']
+     * @param  string[]  $blocks  абзацы, как их видела проверка (blocks())
+     * @return array{findings: array, dropped: int, errors: array<int, array{0: string, 1: string}>}
+     */
+    public static function external(array $layers, array $blocks): array
+    {
+        $out  = ['findings' => [], 'dropped' => 0, 'errors' => []];
+        $seen = [];
+
+        foreach ($layers as $layer) {
+            $id = \is_array($layer) && \is_string($layer['id'] ?? null) ? $layer['id'] : '';
+
+            if ($id === '' || !preg_match('/^[a-z0-9_-]{1,24}$/D', $id) || \in_array($id, self::LAYERS, true) || isset($seen[$id])) {
+                $out['dropped'] += \is_array($layer) && \is_array($layer['findings'] ?? null) ? \count($layer['findings']) : 0;
+                continue;
+            }
+
+            // название и причина — строки или пусто; всё остальное — слой с неверным форматом
+            $label = $layer['label'] ?? '';
+            $error = $layer['error'] ?? '';
+
+            if (!\is_string($label) || !\is_string($error)) {
+                $out['dropped'] += \is_array($layer['findings'] ?? null) ? \count($layer['findings']) : 0;
+                continue;
+            }
+
+            $seen[$id] = true;
+            $label     = mb_substr(trim($label), 0, self::EXTERNAL_LABEL) ?: $id;
+            $error     = trim($error);
+
+            if ($error !== '') {
+                $out['errors'][] = [$label, $error];
+                continue;
+            }
+
+            $list = \is_array($layer['findings'] ?? null) ? array_values($layer['findings']) : [];
+            $out['dropped'] += max(0, \count($list) - self::EXTERNAL_LIMIT);
+            $found = [];
+
+            foreach (\array_slice($list, 0, self::EXTERNAL_LIMIT) as $f) {
+                $one = self::externalFinding($f, $id, $label, $blocks);
+
+                if ($one === null || isset($found[$one['id']])) {
+                    $out['dropped']++;
+                    continue;
+                }
+
+                $found[$one['id']] = $one;
+            }
+
+            usort($found, static fn ($a, $b) => [$a['block'], $a['offset']] <=> [$b['block'], $b['offset']]);
+            array_push($out['findings'], ...$found);
+        }
+
+        return $out;
+    }
+
+    /** Одна находка внешнего слоя в виде своей; null — отбросить (формат, фантом, неоднозначное место, правка равна цитате). */
+    private static function externalFinding(mixed $f, string $layer, string $label, array $blocks): ?array
+    {
+        if (!\is_array($f)) {
+            return null;
+        }
+
+        $quote = $f['quote'] ?? null;
+        $edit  = $f['edit'] ?? null;
+        $block = $f['block'] ?? null;
+        $rule  = $f['rule'] ?? null;
+
+        $message = $f['message'] ?? '';
+
+        if (!\is_string($quote) || $quote === '' || !(\is_string($edit) || $edit === null) || $edit === $quote || !\is_string($message)
+            || mb_strlen($quote) > self::EXTERNAL_TEXT || mb_strlen((string) $edit) > self::EXTERNAL_TEXT
+            || !(\is_int($block) || $block === null) || !\is_string($rule) || !preg_match('/^[A-Z0-9-]{1,32}$/D', $rule)
+            || !\in_array($f['weight'] ?? null, ['fix', 'warn', 'info'], true)) {
+            return null;
+        }
+
+        // цитата — ровно одно место во всём тексте; если подписчик назвал блок, место должно быть в нём
+        $at = null;
+
+        foreach ($blocks as $i => $text) {
+            for ($from = mb_strpos($text, $quote); $from !== false; $from = mb_strpos($text, $quote, $from + 1)) {
+                if ($at !== null) {
+                    return null;
+                }
+
+                $at = [$i, $from];
+            }
+        }
+
+        if ($at === null || ($block !== null && $block !== $at[0])) {
+            return null;
+        }
+
+        [$b, $start] = $at;
+
+        return [
+            'id'         => "x-{$layer}-b{$b}-{$start}",
+            'block'      => $b,
+            'offset'     => $start,
+            'quote'      => $quote,
+            'edit'       => $edit,
+            'rule'       => $rule,
+            'layer'      => $layer,
+            'layerLabel' => $label,
+            'weight'     => $f['weight'],
+            'auto'       => false,
+            'cluster'    => false,
+            'context'    => self::context($blocks[$b], $start, $start + mb_strlen($quote)),
+            'message'    => mb_substr(trim($message), 0, 300),
+        ];
     }
 
     // ------------------------------------------------------------------ абзац

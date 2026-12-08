@@ -346,6 +346,124 @@ check('kk сверка с оригиналом', $rules($pk->check('<p>Көле�
     'PR02 PR05'); // kk-redkollegiya 0.13.1: «1 234,5 тыс.» и «1234,5 мың» — одно число
 check('kk сверка: русский текст не сверяется', $rules($pk->check('<p>Объём вырос.</p>', 'ru-RU')), '');
 
+// ------------------------------------------------------------------ внешние слои вычитки (0.6.0)
+$ex   = new Proofreader();
+$page = '<p>Мы встретились в Астане в четверг.</p><p>Второй абзац про бюджет. Бюджет вырос.</p>';
+$ex->check($page, 'ru-RU');
+$bl   = $ex->blocks();
+$one  = static fn (array $f, string $id = 'extra', array $more = []): array => Proofreader::external([array_replace(['id' => $id, 'label' => 'Слой', 'findings' => [$f]], $more)], $bl);
+$fnd  = static fn (string $quote, ?string $edit, ?int $block = null, array $more = []): array => array_replace(
+    ['quote' => $quote, 'edit' => $edit, 'block' => $block, 'rule' => 'X-TEST', 'message' => 'Пояснение', 'weight' => 'fix'], $more);
+
+check('внешний слой: блоки вычитки доступны', json_encode($bl, JSON_UNESCAPED_UNICODE), '["Мы встретились в Астане в четверг.","Второй абзац про бюджет. Бюджет вырос."]');
+
+$r = $one($fnd('встретились', 'увиделись'));
+check('внешний слой: цитата найдена один раз', \count($r['findings']) . '/' . $r['dropped'], '1/0');
+check('внешний слой: id и смещение в знаках', $r['findings'][0]['id'] . ' ' . $r['findings'][0]['offset'] . ' ' . $r['findings'][0]['block'], 'x-extra-b0-3 3 0');
+check('внешний слой: поля находки', json_encode([$r['findings'][0]['layer'], $r['findings'][0]['layerLabel'], $r['findings'][0]['auto'], $r['findings'][0]['cluster'],
+    $r['findings'][0]['message'], $r['findings'][0]['rule'], $r['findings'][0]['weight']], JSON_UNESCAPED_UNICODE), '["extra","Слой",false,false,"Пояснение","X-TEST","fix"]');
+check('внешний слой: отрывок вокруг цитаты', json_encode($r['findings'][0]['context'], JSON_UNESCAPED_UNICODE), '["Мы ","встретились"," в Астане в четверг."]');
+
+$r = $one($fnd('бюджет вырос', 'бюджет вырос!'));
+check('внешний слой: цитата ноль раз — отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$dup = new Proofreader();
+$dup->check('<p>Он сказал: да.</p><p>Она сказала: да.</p>', 'ru-RU');
+$r = Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => [$fnd('да', 'нет'), $fnd('сказал', 'ответил')]]], $dup->blocks());
+check('внешний слой: цитата дважды в разных блоках — отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/2'); // «сказал» ещё и внутри «сказала»
+$dup->check('<p>Тот же ритм. Тот же ритм.</p>', 'ru-RU');
+$r = Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => [$fnd('Тот же ритм.', 'Один ритм.')]]], $dup->blocks());
+check('внешний слой: цитата дважды в одном блоке — отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$ov = new Proofreader();
+$ov->check('<p>ааа</p>', 'ru-RU');
+check('внешний слой: пересекающиеся вхождения — это дважды', \count(Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => [$fnd('аа', 'б')]]], $ov->blocks())['findings']), '0');
+
+$r = $one($fnd('бюджет', 'расходы', 0));
+check('внешний слой: блок назван неверно — отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one($fnd('бюджет', 'расходы', 1));
+check('внешний слой: блок назван верно — id по блоку', $r['findings'][0]['id'] . ' ' . $r['findings'][0]['offset'], 'x-extra-b1-17 17');
+$r = $one($fnd('бюджет', 'расходы', null));
+check('внешний слой: блок не назван — найден во всех', $r['findings'][0]['id'], 'x-extra-b1-17');
+
+$r = $one($fnd('четверг', 'четверг'));
+check('внешний слой: правка равна цитате — отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one($fnd('четверг', null, null, ['weight' => 'info']));
+check('внешний слой: без правки — к сведению', \count($r['findings']) . '/' . var_export($r['findings'][0]['edit'], true), '1/NULL');
+$r = $one($fnd('четверг', ''));
+check('внешний слой: пустая правка — убрать', var_export($r['findings'][0]['edit'], true), "''");
+check('внешний слой: пустая цитата — отброшена', \count($one($fnd('', 'х'))['findings']), '0');
+check('внешний слой: неверное правило — отброшена', \count($one($fnd('четверг', 'пятница', null, ['rule' => 'x-test']))['findings']), '0');
+check('внешний слой: неверная важность — отброшена', \count($one($fnd('четверг', 'пятница', null, ['weight' => 'high']))['findings']), '0');
+check('внешний слой: пояснение — не больше 300 знаков', (string) mb_strlen($one($fnd('четверг', 'пятница', null, ['message' => str_repeat('я', 400)]))['findings'][0]['message']), '300');
+
+foreach (['EXTRA' => 'прописные', 'extra.x' => 'точка', '' => 'пустой', 'slop' => 'свой слой', 'house' => 'свой слой', str_repeat('a', 25) => 'длинный'] as $bad => $why) {
+    $r = $one($fnd('четверг', 'пятница'), $bad);
+    check("внешний слой: id «{$why}» — слой отброшен", \count($r['findings']) . '/' . $r['dropped'], '0/1');
+}
+
+check('внешний слой: id из 24 знаков допустим', \count($one($fnd('четверг', 'пятница'), str_repeat('a', 24))['findings']), '1');
+check('внешний слой: id с _ и -', $one($fnd('четверг', 'пятница'), 'ex_2-b')['findings'][0]['id'], 'x-ex_2-b-b0-26');
+
+$r = Proofreader::external([
+    ['id' => 'extra', 'label' => 'Первый', 'findings' => [$fnd('четверг', 'пятница')]],
+    ['id' => 'extra', 'label' => 'Второй', 'findings' => [$fnd('Астане', 'Алматы')]],
+    ['id' => 'ya', 'label' => 'Другой', 'findings' => [$fnd('Астане', 'Алматы')]],
+], $bl);
+check('внешний слой: порядок подписки, повтор id отброшен', implode(' ', array_column($r['findings'], 'id')) . '/' . $r['dropped'], 'x-extra-b0-26 x-ya-b0-17/1');
+
+$r = $one($fnd('четверг', 'пятница'), 'extra', ['error' => 'Нет ключа']);
+check('внешний слой: error — слой не показан, причина в ответе', json_encode([\count($r['findings']), $r['errors']], JSON_UNESCAPED_UNICODE), '[0,[["Слой","Нет ключа"]]]');
+check('внешний слой: без находок и без error — пусто', json_encode(Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => []]], $bl)), '{"findings":[],"dropped":0,"errors":[]}');
+check('внешний слой: мусор вместо слоёв и находок', json_encode(Proofreader::external(['x', ['id' => 'extra', 'findings' => ['y', 5]]], $bl)['dropped']), '2');
+check('внешний слой: пустое название — id слоя', $one($fnd('четверг', 'пятница'), 'extra', ['label' => ' '])['findings'][0]['layerLabel'], 'extra');
+
+$words = array_map(static fn (int $i): string => sprintf('Ж%03dЯ', $i), range(0, 249));
+$lim   = new Proofreader();
+$lim->check('<p>' . implode(' ', $words) . '</p>', 'ru-RU');
+$r = Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => array_map(static fn ($w) => $fnd($w, 'х'), $words)]], $lim->blocks());
+check('внешний слой: не больше 200 находок', \count($r['findings']) . '/' . $r['dropped'], '200/50');
+
+$r = Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => [$fnd('Астане', 'Алматы'), $fnd('встретились', 'увиделись')]]], $bl);
+check('внешний слой: находки слоя по месту в тексте', implode(' ', array_column($r['findings'], 'id')), 'x-extra-b0-3 x-extra-b0-17');
+
+// принятая внешняя находка вносится тем же apply: блок, смещение, цитата
+$acc = $one($fnd('встретились', 'увиделись'))['findings'];
+$res = $ex->apply($page, $acc, 'ru-RU');
+check('внешний слой: apply вносит принятую находку', $res['text'], '<p>Мы увиделись в Астане в четверг.</p><p>Второй абзац про бюджет. Бюджет вырос.</p>');
+check('внешний слой: apply — номер внесённой', implode(',', $res['applied']), 'x-extra-b0-3');
+$res = $ex->apply(str_replace('Мы ', 'Все мы ', $page), $acc, 'ru-RU');
+check('внешний слой: apply после сдвига текста — по цитате', mb_substr($res['text'], 0, 40), '<p>Все мы увиделись в Астане в четверг.<');
+$res = $ex->apply(str_replace('встретились', 'пришли', $page), $acc, 'ru-RU');
+check('внешний слой: apply, когда места уже нет — не внесено', implode(',', $res['skipped']) . '/' . \count($res['applied']), 'x-extra-b0-3/0');
+
+// слой с неверными типами не роняет вычитку: находка или слой отбрасываются
+$r = $one($fnd('четверг', 'пятница', null, ['message' => ['массив']]));
+check('внешний слой: сообщение-массив — находка отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one($fnd('четверг', 'пятница', null, ['message' => new stdClass()]));
+check('внешний слой: сообщение-объект — находка отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one(['quote' => ['четверг'], 'edit' => 'х', 'block' => null, 'rule' => 'X-TEST', 'message' => 'м', 'weight' => 'fix']);
+check('внешний слой: цитата-массив — находка отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one(['quote' => 'четверг', 'edit' => new stdClass(), 'block' => null, 'rule' => 'X-TEST', 'message' => 'м', 'weight' => 'fix']);
+check('внешний слой: правка-объект — находка отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one($fnd('четверг', 'пятница', null, ['rule' => ['X-TEST']]));
+check('внешний слой: правило-массив — находка отброшена', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one($fnd('четверг', 'пятница'), 'extra', ['label' => ['Слой']]);
+check('внешний слой: название-массив — слой отброшен', \count($r['findings']) . '/' . $r['dropped'] . '/' . \count($r['errors']), '0/1/0');
+$r = $one($fnd('четверг', 'пятница'), 'extra', ['label' => new stdClass()]);
+check('внешний слой: название-объект — слой отброшен', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+$r = $one($fnd('четверг', 'пятница'), 'extra', ['error' => ['ошибка']]);
+check('внешний слой: error-массив — слой отброшен', \count($r['findings']) . '/' . $r['dropped'] . '/' . \count($r['errors']), '0/1/0');
+$r = $one($fnd('четверг', 'пятница'), 'extra', ['error' => new stdClass()]);
+check('внешний слой: error-объект — слой отброшен', \count($r['findings']) . '/' . $r['dropped'], '0/1');
+check('внешний слой: findings — не массив', json_encode(Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => 'x']], $bl)), '{"findings":[],"dropped":0,"errors":[]}');
+check('внешний слой: слой-объект', json_encode(Proofreader::external([new stdClass()], $bl)['dropped']), '0');
+
+// длина: название — обрезается, цитата и правка длиннее 1000 знаков — отбрасываются
+check('внешний слой: название обрезано до 80 знаков', (string) mb_strlen($one($fnd('четверг', 'пятница'), 'extra', ['label' => str_repeat('я', 100)])['findings'][0]['layerLabel']), '80');
+$long = new Proofreader();
+$long->check('<p>' . str_repeat('ы', 1001) . ' и ' . str_repeat('э', 1000) . '</p>', 'ru-RU');
+$r = Proofreader::external([['id' => 'extra', 'label' => 'Слой', 'findings' => [$fnd(str_repeat('ы', 1001), 'х'), $fnd(str_repeat('э', 1000), 'х'), $fnd(' и ', str_repeat('х', 1001))]]], $long->blocks());
+check('внешний слой: цитата 1001 и правка 1001 — отброшены, цитата 1000 — принята', \count($r['findings']) . '/' . $r['dropped'], '1/2');
+
 $archive = getenv('REDKOLLEGIYA_CORPUS');
 
 if ($archive && is_dir($archive)) {

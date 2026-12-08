@@ -122,7 +122,13 @@ $summary = static function (string $json): string {
                     <?php $declinedMost = array_filter($t['proof']['rules'], static fn ($r) => ($r['declined'] ?? 0) > ($r['accepted'] ?? 0)); ?>
                     <?php if ($declinedMost) : ?>
                         <?php echo Text::_('COM_WMARKA_REDKOLLEGIYA_PROOF_TOTALS_DECLINED'); ?>
-                        <?php echo $this->escape(implode(', ', array_map(static fn ($rule, $r) => Text::_('COM_WMARKA_REDKOLLEGIYA_RULE_' . str_replace('-', '_', $rule)) . ' (' . (int) ($r['declined'] ?? 0) . ')', array_keys($declinedMost), $declinedMost))); ?>.
+                        <?php echo $this->escape(implode(', ', array_map(static function ($rule, $r) {
+                            // правило внешнего слоя языкового ключа не имеет: показывается кодом правила
+                            $key = 'COM_WMARKA_REDKOLLEGIYA_RULE_' . str_replace('-', '_', $rule);
+                            $name = Text::_($key);
+
+                            return ($name === $key ? $rule : $name) . ' (' . (int) ($r['declined'] ?? 0) . ')';
+                        }, array_keys($declinedMost), $declinedMost))); ?>.
                     <?php endif; ?>
                 </p>
             <?php endif; ?>

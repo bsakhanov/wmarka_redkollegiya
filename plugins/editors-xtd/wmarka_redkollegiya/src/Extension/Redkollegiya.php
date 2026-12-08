@@ -20,8 +20,8 @@ use Joomla\Event\SubscriberInterface;
 \defined('_JEXEC') or die;
 
 /**
- * Кнопки «Типограф» и «Вычитка» в редакторе. Типограф расставляет «ёлочки», тире, минус, неразрывные пробелы, десятичную
- * запятую и «ё»; вычитка показывает находки (следы чат-ботов, канцелярит, ошибки по закрытым спискам Розенталя), а вносит
+ * Кнопки «Проверить текст» (типограф, затем вычитка), «Типограф» и «Вычитка» в редакторе. Типограф расставляет «ёлочки», тире,
+ * минус, неразрывные пробелы, десятичную запятую и «ё»; вычитка показывает находки (следы чат-ботов, канцелярит, ошибки по закрытым спискам Розенталя), а вносит
  * только принятые. Настройки — у компонента Webmarka Редколлегия. В TinyMCE — пункты меню «Контент» и (по настройке) кнопки на панели.
  * Только в панели управления: текст прогоняет страница компонента в админке, а сеанс сайта с сеансом админки не общий.
  */
@@ -36,6 +36,11 @@ final class Redkollegiya extends CMSPlugin implements SubscriberInterface
     private const ICON_PROOF = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">'
         . '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"'
         . ' d="M3.5 6.5h9M3.5 10.5h5M3.5 14.5h4M15 17.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM17.6 16.6l3 3"/></svg>';
+
+    /** Лупа со строкой и галочкой: «Проверить текст» — типограф и вычитка вместе. */
+    private const ICON_CHECK = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">'
+        . '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"'
+        . ' d="M3.5 6.5h12M3.5 10.5h7M3.5 14.5h5M11.5 17.5l3 3 6-7"/></svg>';
 
     public static function getSubscribedEvents(): array
     {
@@ -57,12 +62,22 @@ final class Redkollegiya extends CMSPlugin implements SubscriberInterface
         $wa    = $doc->getWebAssetManager();
         $text  = Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_BUTTON');
         $proof = Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_PROOF');
+        $check = Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_CHECK');
+        $own   = (int) $this->params->get('check', 1);
+        $apart = (int) $this->params->get('separate', 1);
         $base  = Uri::base(true) . '/index.php?option=com_wmarka_redkollegiya&format=json&task=';
 
-        // и для меню «Контент», и для кнопок на панели: действия должны быть зарегистрированы, даже если разметка кнопок не выводится
-        foreach ([$this->_name => ['button.js', ['editors']], $this->_name . '_proof' => ['proof.js', ['editors', 'joomla.dialog']]] as $name => [$file, $deps]) {
+        // и для меню «Контент», и для кнопок на панели: действия должны быть зарегистрированы, даже если разметка кнопок не выводится.
+        // Сценарии типографа и вычитки отдают свои функции сценарию «Проверить текст» через карту импорта, а не отдельным тегом
+        $importmap = ['importmap' => true];
+
+        foreach ([
+            $this->_name             => ['button.js', ['editors'], $importmap],
+            $this->_name . '_proof'  => ['proof.js', ['editors', 'joomla.dialog'], $importmap],
+            $this->_name . '_check'  => ['check.js', ['editors', 'editor-button.' . $this->_name, 'editor-button.' . $this->_name . '_proof'], []],
+        ] as $name => [$file, $deps, $options]) {
             if (!$wa->assetExists('script', 'editor-button.' . $name)) {
-                $wa->registerScript('editor-button.' . $name, 'com_wmarka_redkollegiya/' . $file, [], ['type' => 'module'], $deps);
+                $wa->registerScript('editor-button.' . $name, 'com_wmarka_redkollegiya/' . $file, $options, ['type' => 'module'], $deps);
             }
 
             $wa->useScript('editor-button.' . $name);
@@ -80,8 +95,8 @@ final class Redkollegiya extends CMSPlugin implements SubscriberInterface
             'check' => $base . 'proof.check',
             'apply' => $base . 'proof.apply',
             'text'  => array_map(static fn ($k) => Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_PROOF_' . strtoupper($k)), array_combine(
-                ['title', 'lead', 'accept', 'decline', 'seen', 'remove', 'acceptAuto', 'acceptGroup', 'apply', 'close', 'error', 'changed'],
-                ['title', 'lead', 'accept', 'decline', 'seen', 'remove', 'accept_auto', 'accept_group', 'apply', 'close', 'error', 'changed']
+                ['title', 'lead', 'accept', 'decline', 'seen', 'remove', 'acceptAuto', 'acceptGroup', 'apply', 'close', 'error', 'changed', 'checking'],
+                ['title', 'lead', 'accept', 'decline', 'seen', 'remove', 'accept_auto', 'accept_group', 'apply', 'close', 'error', 'changed', 'checking']
             )),
         ]);
 
@@ -106,28 +121,34 @@ final class Redkollegiya extends CMSPlugin implements SubscriberInterface
                     'tooltip' => Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_BLOCK_' . strtoupper($h))], ['h2', 'h3', 'h4']) : [],
                 // списки — под «⋯», а на их место — кнопки вставки: «Изображение», «Мультимедиа» или Фототека, Видео и Файлотека Wmarka Media
                 'listsMore' => (bool) $lists,
-                'buttons' => !$toolbar ? [] : [
-                    ['name' => 'wmarkatypograph', 'action' => 'wmarka-typograph', 'text' => $text, 'icon' => self::ICON,
-                        'tooltip' => Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_TOOLTIP')],
-                    ['name' => 'wmarkaproof', 'action' => 'wmarka-proof', 'text' => $proof, 'icon' => self::ICON_PROOF,
-                        'tooltip' => Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_PROOF_TOOLTIP')],
-                ],
+                'buttons' => !$toolbar ? [] : array_merge(
+                    $own ? [['name' => 'wmarkacheck', 'action' => 'wmarka-check', 'text' => $check, 'icon' => self::ICON_CHECK,
+                        'tooltip' => Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_CHECK_TOOLTIP')]] : [],
+                    $apart ? [
+                        ['name' => 'wmarkatypograph', 'action' => 'wmarka-typograph', 'text' => $text, 'icon' => self::ICON,
+                            'tooltip' => Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_TOOLTIP')],
+                        ['name' => 'wmarkaproof', 'action' => 'wmarka-proof', 'text' => $proof, 'icon' => self::ICON_PROOF,
+                            'tooltip' => Text::_('PLG_EDITORS-XTD_WMARKA_REDKOLLEGIYA_PROOF_TOOLTIP')],
+                    ] : []
+                ),
             ]);
         }
 
-        $event->getButtonsRegistry()->add(new Button($this->_name, [
-            'action'  => 'wmarka-typograph',
-            'text'    => $text,
-            'icon'    => 'spell-check',
-            'iconSVG' => self::ICON,
-            'name'    => $this->_type . '_' . $this->_name,
-        ]));
-        $event->getButtonsRegistry()->add(new Button($this->_name . '_proof', [
-            'action'  => 'wmarka-proof',
-            'text'    => $proof,
-            'icon'    => 'search',
-            'iconSVG' => self::ICON_PROOF,
-            'name'    => $this->_type . '_' . $this->_name . '_proof',
-        ]));
+        // меню «Контент»: «Проверить текст» первой
+        $menu = array_filter([
+            $own   ? [$this->_name . '_check', 'wmarka-check', $check, 'checkbox', self::ICON_CHECK] : null,
+            $apart ? [$this->_name, 'wmarka-typograph', $text, 'spell-check', self::ICON] : null,
+            $apart ? [$this->_name . '_proof', 'wmarka-proof', $proof, 'search', self::ICON_PROOF] : null,
+        ]);
+
+        foreach ($menu as [$name, $action, $label, $icon, $svg]) {
+            $event->getButtonsRegistry()->add(new Button($name, [
+                'action'  => $action,
+                'text'    => $label,
+                'icon'    => $icon,
+                'iconSVG' => $svg,
+                'name'    => $this->_type . '_' . $name,
+            ]));
+        }
     }
 }
